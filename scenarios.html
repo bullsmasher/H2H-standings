@@ -64,20 +64,25 @@ main{padding:4px 20px 40px}
 </div></header>
 <div class="bar wrap">
   <small id="updated"></small>
-  <button id="refresh" type="button">Refresh scenarios</button>
 </div>
 <main class="wrap">
   <div id="out" class="msg">Loading…</div>
   <section class="explain">
     <h2>How this works</h2>
-    <p>Every possible win/loss combination for the remaining regular-season games is run through the league’s head-to-head tiebreaker: teams with the same record are ranked by their pooled record against each other, then by points for. Points for uses current totals, so any outcome that comes down to points is flagged.</p>
-    <p>“Sleeper rules” shows how often each team gets in under Sleeper’s default points-for tiebreaker, for comparison. Scenarios appear once two or fewer weeks remain.</p>
+    <p>Every possible win/loss combination for the remaining regular-season games is run through the league’s head-to-head tiebreaker: teams with the same record are ranked by their pooled record against each other, then by points for. Points for uses totals through the snapshot week, so any outcome that comes down to points is flagged.</p>
+    <p>This page is a fixed snapshot of how the race looked heading into the final regular-season week. Later results don’t change it; see the standings page for the current picture.</p>
+    <p>“Sleeper rules” shows how often each team gets in under Sleeper’s default points-for tiebreaker, for comparison. </p>
   </section>
 </main>
 <script>
 const DEFAULT_LEAGUE_ID = "1397405160325570560";
 const API = "https://api.sleeper.app/v1";
-const LEAGUE_ID = new URLSearchParams(location.search).get("league") || DEFAULT_LEAGUE_ID;
+const params = new URLSearchParams(location.search);
+const LEAGUE_ID = params.get("league") || DEFAULT_LEAGUE_ID;
+// Frozen snapshot: scenarios as they stood heading into the final regular-season week.
+// Results after this week are ignored, so the page doesn't change as games finish.
+const SNAPSHOT = LEAGUE_ID === DEFAULT_LEAGUE_ID ? {throughWeek: 13, asOf: "December 12, 2026"} : null;
+const THROUGH = params.get("through") ? {throughWeek: Number(params.get("through")), asOf: null} : SNAPSHOT;
 const MAX_GAMES = 12; // two weeks of a 12-team league
 
 const $ = id => document.getElementById(id);
@@ -102,7 +107,7 @@ async function load() {
     if (!league || !rosters) throw new Error("League not found. Check the league ID.");
     const s = league.settings || {};
     const lastReg = (s.playoff_week_start || 15) - 1;
-    const lastScored = Math.min(Number(s.last_scored_leg) || 0, lastReg);
+    const lastScored = THROUGH ? Math.min(THROUGH.throughWeek, lastReg) : Math.min(Number(s.last_scored_leg) || 0, lastReg);
     const spots = s.playoff_teams || 6;
     const weeks = await Promise.all(Array.from({length: lastReg}, (_, i) => getJSON(`/league/${LEAGUE_ID}/matchups/${i + 1}`)));
 
@@ -113,8 +118,7 @@ async function load() {
       T[r.roster_id] = {
         id: r.roster_id,
         name: (u.metadata && u.metadata.team_name) || u.display_name || `Team ${r.roster_id}`,
-        w: st.wins || 0, l: st.losses || 0, t: st.ties || 0,
-        pf: (st.fpts || 0) + (st.fpts_decimal || 0) / 100
+        w: 0, l: 0, t: 0, pf: 0
       };
     });
     const played = [], rem = [];
@@ -123,6 +127,12 @@ async function load() {
       else rem.push({week: i + 1, a: a.roster_id, b: b.roster_id});
     }));
 
+    // Records and points for come from the scored weeks only, so they stay fixed at the snapshot.
+    played.forEach(([a, pa, b, pb]) => {
+      T[a].pf += pa; T[b].pf += pb;
+      if (pa > pb) { T[a].w++; T[b].l++; } else if (pb > pa) { T[b].w++; T[a].l++; } else { T[a].t++; T[b].t++; }
+    });
+    Object.values(T).forEach(t => t.pf = Math.round(t.pf * 100) / 100);
     render(league, T, played, rem, spots, lastScored, lastReg);
   } catch (e) {
     $("out").className = "msg err";
@@ -219,14 +229,14 @@ const popcount = x => { let c = 0; while (x) { x &= x - 1; c++; } return c; };
 
 function render(league, T, played, rem, spots, lastScored, lastReg) {
   $("title").textContent = `${league.name || "League"} playoff scenarios`;
-  $("updated").textContent = `Loaded ${new Date().toLocaleString([], {weekday:"short", month:"short", day:"numeric", hour:"numeric", minute:"2-digit"})}`;
+  $("updated").textContent = THROUGH ? `Snapshot: results through week ${lastScored}` : `Loaded ${new Date().toLocaleString([], {weekday:"short", month:"short", day:"numeric", hour:"numeric", minute:"2-digit"})}`;
   const weeksLeft = lastReg - lastScored;
   if (!rem.length) {
     $("subtitle").textContent = `${league.season} regular season is complete`;
     $("out").className = "msg"; $("out").textContent = "The regular season is over, so the playoff field is set. See the standings page for final seeds.";
     return;
   }
-  $("subtitle").textContent = `${league.season} season – ${weeksLeft} week${weeksLeft > 1 ? "s" : ""} left, ${spots} playoff spots`;
+  $("subtitle").textContent = `${league.season} season, after week ${lastScored}${THROUGH && THROUGH.asOf ? ` (as of ${THROUGH.asOf})` : ""} – ${weeksLeft} week${weeksLeft > 1 ? "s" : ""} left, ${spots} playoff spots`;
   if (rem.length > MAX_GAMES) {
     $("out").className = "msg"; $("out").textContent = `${weeksLeft} weeks remain. Scenarios appear once two or fewer weeks are left.`;
     return;
@@ -288,13 +298,12 @@ function render(league, T, played, rem, spots, lastScored, lastReg) {
       const gap = Math.abs(T[a].pf - T[b].pf).toFixed(1), lead = T[a].pf >= T[b].pf ? a : b;
       const common = rem.map((g, i) => i).filter(i => masks.every(m => ((m >> i) & 1) === ((masks[0] >> i) & 1)));
       const when = common.map(i => gameText(i, (masks[0] >> i) & 1)).join(", and ");
-      html += `<div class="note"><strong>${esc(T[a].name)} vs ${esc(T[b].name)}:</strong> if ${when}, they tie on record and head-to-head for the last spot, so points for decides it. ${esc(T[lead].name)} leads by ${gap} before ${multiWeek ? "the remaining weeks’" : "this week’s"} scoring.</div>`;
+      html += `<div class="note"><strong>${esc(T[a].name)} vs ${esc(T[b].name)}:</strong> if ${when}, they tie on record and head-to-head for the last spot, so points for decides it. ${esc(T[lead].name)} leads by ${gap} before ${multiWeek ? "the remaining weeks’" : `week ${rem[0].week}`} scoring.</div>`;
     });
   }
   $("out").className = ""; $("out").innerHTML = html;
 }
 
-$("refresh").addEventListener("click", load);
 load();
 </script>
 </body>
