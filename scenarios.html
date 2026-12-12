@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Playoff scenarios</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Source+Sans+3:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  color-scheme: light;
+  --turf:#1E4A37; --turf-ink:#F3F6F1; --chalk:#FBFCFA; --line:#D9DFD8;
+  --ink:#1A211D; --ink-2:#56625A; --up:#1F7A4C; --down:#B23A2E; --tied:#E8EEE6;
+  --amber:#C98A1B;
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme: dark){
+  :root{ color-scheme:dark; --turf:#163A2B; --turf-ink:#E6EDE7; --chalk:#121815; --line:#2A3530;
+    --ink:#E4EAE5; --ink-2:#9AA89F; --up:#5BC48A; --down:#F0786B; --tied:#1C2621; --amber:#E2A73C; }
+}
+*,*::before,*::after{box-sizing:inherit}
+body{margin:0;background:var(--chalk);color:var(--ink);font:16px/1.5 "Source Sans 3",system-ui,-apple-system,"Segoe UI",sans-serif}
+header{background:var(--turf);color:var(--turf-ink);padding:28px 20px 22px}
+.wrap{max-width:760px;margin:0 auto}
+nav{display:flex;gap:18px;margin-bottom:14px;font-weight:600;font-size:15px}
+nav a{color:var(--turf-ink);opacity:.75;text-decoration:none;padding-bottom:2px}
+nav a[aria-current]{opacity:1;border-bottom:2px solid var(--amber)}
+nav a:focus-visible{outline:2px solid var(--amber);outline-offset:3px}
+h1{font:700 clamp(2rem,6vw,3rem)/1 "Barlow Condensed","Arial Narrow",sans-serif;margin:0 0 6px;letter-spacing:.01em}
+h2{font:600 22px/1.2 "Barlow Condensed",sans-serif;margin:28px 0 8px}
+.sub{margin:0;opacity:.85;font-size:15px}
+.bar{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:14px 20px;border-bottom:1px solid var(--line)}
+.bar small{color:var(--ink-2)}
+button{font:600 15px "Source Sans 3",sans-serif;background:transparent;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:7px 14px;cursor:pointer}
+button:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+main{padding:4px 20px 40px}
+.settled{display:grid;gap:6px;margin:0;padding:0;list-style:none}
+.settled li{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line)}
+.tag{font:600 14px "Barlow Condensed",sans-serif;white-space:nowrap}
+.tag.in{color:var(--up)} .tag.out{color:var(--down)}
+.team{border-top:1px solid var(--line);padding:16px 0}
+.team h3{margin:0;font:600 20px/1.2 "Barlow Condensed",sans-serif;display:flex;justify-content:space-between;gap:12px;align-items:baseline}
+.team h3 span{font:400 15px "Source Sans 3",sans-serif;color:var(--ink-2);white-space:nowrap}
+.meter{height:6px;background:var(--tied);border-radius:3px;margin:10px 0 4px;overflow:hidden}
+.meter i{display:block;height:100%;background:var(--up)}
+.meta{color:var(--ink-2);font-size:14px;margin:0 0 8px}
+.team p.lbl{margin:8px 0 2px;font-weight:600;font-size:15px}
+.team ul{margin:0;padding-left:20px}
+.team li{margin:2px 0}
+.or{color:var(--ink-2);font-size:13px;list-style:none;margin-left:-20px}
+.note{background:var(--tied);border-radius:6px;padding:12px 14px;font-size:15px;margin-top:10px}
+.explain{margin-top:30px;color:var(--ink-2);font-size:14px;max-width:62ch}
+.msg{padding:28px 0;color:var(--ink-2)}
+.msg.err{color:var(--down)}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <nav aria-label="Site"><a href="./">Standings</a><a href="scenarios.html" aria-current="page">Playoff scenarios</a></nav>
+  <h1 id="title">Playoff scenarios</h1>
+  <p class="sub" id="subtitle">Loading league data from Sleeper…</p>
+</div></header>
+<div class="bar wrap">
+  <small id="updated"></small>
+  <button id="refresh" type="button">Refresh scenarios</button>
+</div>
+<main class="wrap">
+  <div id="out" class="msg">Loading…</div>
+  <section class="explain">
+    <h2>How this works</h2>
+    <p>Every possible win/loss combination for the remaining regular-season games is run through the league’s head-to-head tiebreaker: teams with the same record are ranked by their pooled record against each other, then by points for. Points for uses current totals, so any outcome that comes down to points is flagged.</p>
+    <p>“Sleeper rules” shows how often each team gets in under Sleeper’s default points-for tiebreaker, for comparison. Scenarios appear once two or fewer weeks remain.</p>
+  </section>
+</main>
+<script>
+const DEFAULT_LEAGUE_ID = "1397405160325570560";
+const API = "https://api.sleeper.app/v1";
+const LEAGUE_ID = new URLSearchParams(location.search).get("league") || DEFAULT_LEAGUE_ID;
+const MAX_GAMES = 12; // two weeks of a 12-team league
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const getJSON = async path => {
+  const r = await fetch(API + path, {cache: "no-store"});
+  if (!r.ok) throw new Error(`Sleeper returned ${r.status} for ${path}`);
+  return r.json();
+};
+const pairs = rows => {
+  const m = {};
+  (rows || []).forEach(r => { if (r.matchup_id != null) (m[r.matchup_id] ||= []).push(r); });
+  return Object.values(m).filter(p => p.length === 2);
+};
+
+async function load() {
+  $("out").className = "msg"; $("out").textContent = "Loading…";
+  try {
+    const [league, rosters, users] = await Promise.all([
+      getJSON(`/league/${LEAGUE_ID}`), getJSON(`/league/${LEAGUE_ID}/rosters`), getJSON(`/league/${LEAGUE_ID}/users`)
+    ]);
+    if (!league || !rosters) throw new Error("League not found. Check the league ID.");
+    const s = league.settings || {};
+    const lastReg = (s.playoff_week_start || 15) - 1;
+    const lastScored = Math.min(Number(s.last_scored_leg) || 0, lastReg);
+    const spots = s.playoff_teams || 6;
+    const weeks = await Promise.all(Array.from({length: lastReg}, (_, i) => getJSON(`/league/${LEAGUE_ID}/matchups/${i + 1}`)));
+
+    const userById = Object.fromEntries((users || []).map(u => [u.user_id, u]));
+    const T = {};
+    rosters.forEach(r => {
+      const u = userById[r.owner_id] || {}, st = r.settings || {};
+      T[r.roster_id] = {
+        id: r.roster_id,
+        name: (u.metadata && u.metadata.team_name) || u.display_name || `Team ${r.roster_id}`,
+        w: st.wins || 0, l: st.losses || 0, t: st.ties || 0,
+        pf: (st.fpts || 0) + (st.fpts_decimal || 0) / 100
+      };
+    });
+    const played = [], rem = [];
+    weeks.forEach((rows, i) => pairs(rows).forEach(([a, b]) => {
+      if (i + 1 <= lastScored) played.push([a.roster_id, a.points || 0, b.roster_id, b.points || 0]);
+      else rem.push({week: i + 1, a: a.roster_id, b: b.roster_id});
+    }));
+
+    render(league, T, played, rem, spots, lastScored, lastReg);
+  } catch (e) {
+    $("out").className = "msg err";
+    $("out").textContent = `Couldn’t load scenarios: ${e.message}`;
+  }
+}
+
+function analyze(T, played, rem, spots) {
+  const ids = Object.keys(T).map(Number);
+  const n = rem.length, total = 1 << n;
+  const res = new Array(total);
+  for (let mask = 0; mask < total; mask++) {
+    const w = {}; ids.forEach(id => w[id] = T[id].w + T[id].t / 2);
+    const results = rem.map((g, i) => {
+      const win = (mask >> i) & 1 ? g.b : g.a, lose = win === g.a ? g.b : g.a;
+      w[win]++; return [win, lose];
+    });
+    const groups = {};
+    ids.forEach(id => (groups[w[id]] ||= []).push(id));
+    const order = [], h2hPct = {};
+    Object.keys(groups).map(Number).sort((x, y) => y - x).forEach(k => {
+      const g = groups[k];
+      if (g.length > 1) {
+        const set = new Set(g), hw = {}, hg = {};
+        g.forEach(id => { hw[id] = 0; hg[id] = 0; });
+        played.forEach(([a, pa, b, pb]) => {
+          if (!set.has(a) || !set.has(b)) return;
+          hg[a]++; hg[b]++;
+          if (pa > pb) hw[a]++; else if (pb > pa) hw[b]++; else { hw[a] += .5; hw[b] += .5; }
+        });
+        results.forEach(([win, lose]) => { if (set.has(win) && set.has(lose)) { hg[win]++; hg[lose]++; hw[win]++; } });
+        g.forEach(id => h2hPct[id] = hg[id] ? hw[id] / hg[id] : 0);
+        g.sort((x, y) => h2hPct[y] - h2hPct[x] || T[y].pf - T[x].pf);
+      }
+      order.push(...g);
+    });
+    const a = order[spots - 1], b = order[spots];
+    const pfCut = b != null && w[a] === w[b] && h2hPct[a] === h2hPct[b] ? [a, b] : null;
+    const pfOrder = [...ids].sort((x, y) => w[y] - w[x] || T[y].pf - T[x].pf);
+    res[mask] = {
+      inSet: new Set(order.slice(0, spots)),
+      seed: Object.fromEntries(order.map((id, i) => [id, i + 1])),
+      pfIn: new Set(pfOrder.slice(0, spots)),
+      pfCut
+    };
+  }
+  return res;
+}
+
+// Minimal "gets in if" conditions: Quine–McCluskey over the games that matter to one team.
+function conditions(res, n, team) {
+  const total = 1 << n, f = m => res[m].inSet.has(team);
+  const rel = [];
+  for (let i = 0; i < n; i++) {
+    for (let m = 0; m < total; m++) if (!((m >> i) & 1) && f(m) !== f(m | (1 << i))) { rel.push(i); break; }
+  }
+  const k = rel.length, onSet = [];
+  for (let x = 0; x < (1 << k); x++) {
+    let m = 0; rel.forEach((g, j) => { if ((x >> j) & 1) m |= 1 << g; });
+    if (f(m)) onSet.push(x);
+  }
+  if (onSet.length === 0 || onSet.length === (1 << k)) return {rel, clauses: null};
+  let terms = onSet.map(v => ({v, d: 0})), primes = [];
+  while (terms.length) {
+    const next = new Map(), used = new Set();
+    for (let i = 0; i < terms.length; i++) for (let j = i + 1; j < terms.length; j++) {
+      const p = terms[i], q = terms[j];
+      if (p.d !== q.d) continue;
+      const diff = p.v ^ q.v;
+      if (diff && !(diff & (diff - 1))) {
+        const t = {v: p.v & ~diff, d: p.d | diff};
+        next.set(t.v + ":" + t.d, t); used.add(i); used.add(j);
+      }
+    }
+    terms.forEach((t, i) => { if (!used.has(i)) primes.push(t); });
+    terms = [...next.values()];
+  }
+  const covers = (p, x) => (x & ~p.d) === p.v;
+  const left = new Set(onSet), chosen = [];
+  while (left.size) {
+    let best = null, bestN = -1;
+    primes.forEach(p => {
+      let c = 0; left.forEach(x => { if (covers(p, x)) c++; });
+      const care = k - popcount(p.d);
+      if (c > bestN || (c === bestN && care < k - popcount(best.d))) { best = p; bestN = c; }
+    });
+    chosen.push(best);
+    [...left].forEach(x => { if (covers(best, x)) left.delete(x); });
+  }
+  chosen.sort((p, q) => popcount(q.d) - popcount(p.d));
+  return {rel, clauses: chosen.map(p => rel.map((g, j) => (p.d >> j) & 1 ? null : [g, (p.v >> j) & 1]).filter(Boolean))};
+}
+const popcount = x => { let c = 0; while (x) { x &= x - 1; c++; } return c; };
+
+function render(league, T, played, rem, spots, lastScored, lastReg) {
+  $("title").textContent = `${league.name || "League"} playoff scenarios`;
+  $("updated").textContent = `Loaded ${new Date().toLocaleString([], {weekday:"short", month:"short", day:"numeric", hour:"numeric", minute:"2-digit"})}`;
+  const weeksLeft = lastReg - lastScored;
+  if (!rem.length) {
+    $("subtitle").textContent = `${league.season} regular season is complete`;
+    $("out").className = "msg"; $("out").textContent = "The regular season is over, so the playoff field is set. See the standings page for final seeds.";
+    return;
+  }
+  $("subtitle").textContent = `${league.season} season – ${weeksLeft} week${weeksLeft > 1 ? "s" : ""} left, ${spots} playoff spots`;
+  if (rem.length > MAX_GAMES) {
+    $("out").className = "msg"; $("out").textContent = `${weeksLeft} weeks remain. Scenarios appear once two or fewer weeks are left.`;
+    return;
+  }
+  const n = rem.length, total = 1 << n, res = analyze(T, played, rem, spots);
+  const multiWeek = new Set(rem.map(g => g.week)).size > 1;
+  const gameText = (g, bit) => {
+    const G = rem[g], win = bit ? G.b : G.a, lose = bit ? G.a : G.b;
+    return `${esc(T[win].name)} beats ${esc(T[lose].name)}${multiWeek ? ` (week ${G.week})` : ""}`;
+  };
+  const rec = t => `${t.w}-${t.l}${t.t ? "-" + t.t : ""}`;
+  const stats = Object.values(T).map(t => {
+    let inN = 0, pfN = 0, minS = 99, maxS = 0;
+    res.forEach(r => { if (r.inSet.has(t.id)) inN++; if (r.pfIn.has(t.id)) pfN++; minS = Math.min(minS, r.seed[t.id]); maxS = Math.max(maxS, r.seed[t.id]); });
+    return {t, inN, pfN, minS, maxS};
+  }).sort((a, b) => b.inN - a.inN || (b.t.w - a.t.w) || b.t.pf - a.t.pf);
+
+  const clinched = stats.filter(s => s.inN === total), out = stats.filter(s => s.inN === 0), bubble = stats.filter(s => s.inN > 0 && s.inN < total);
+  let html = "";
+  if (clinched.length || out.length) {
+    html += `<h2>Already decided</h2><ul class="settled">`;
+    clinched.forEach(s => html += `<li><span>${esc(s.t.name)} (${rec(s.t)})</span><span class="tag in">Clinched${s.minS === s.maxS ? ` · seed ${s.minS}` : ` · seed ${s.minS}–${s.maxS}`}</span></li>`);
+    out.forEach(s => html += `<li><span>${esc(s.t.name)} (${rec(s.t)})</span><span class="tag out">Eliminated</span></li>`);
+    html += `</ul>`;
+  }
+  if (bubble.length) {
+    html += `<h2>On the bubble</h2>`;
+    bubble.forEach(s => {
+      const {clauses} = conditions(res, n, s.t.id);
+      const pct = Math.round(s.inN / total * 100);
+      html += `<article class="team"><h3>${esc(s.t.name)} <span>${rec(s.t)}</span></h3>
+        <div class="meter" aria-hidden="true"><i style="width:${pct}%"></i></div>
+        <p class="meta">In under ${s.inN} of ${total} outcomes · Sleeper rules: ${s.pfN} of ${total} · possible seeds ${s.minS === Math.min(s.maxS, spots) ? s.minS : `${s.minS}–${Math.min(s.maxS, spots)}`}${s.maxS > spots ? " or out" : ""}</p>`;
+      if (clauses && clauses.length <= 8) {
+        html += `<p class="lbl">Gets in if:</p><ul>`;
+        clauses.forEach((c, i) => {
+          if (i) html += `<li class="or">or</li>`;
+          html += `<li>${c.map(([g, bit]) => gameText(g, bit)).join(", and ")}</li>`;
+        });
+        html += `</ul>`;
+      } else if (clauses) {
+        html += `<p class="meta">Too many combinations to list; depends on ${conditions(res, n, s.t.id).rel.length} games.</p>`;
+      }
+      html += `</article>`;
+    });
+  }
+
+  // Outcomes where points for, not H2H, decides the last spot
+  const seen = new Map();
+  res.forEach((r, m) => {
+    if (!r.pfCut) return;
+    const [a, b] = r.pfCut, key = [a, b].sort().join("-");
+    if (!seen.has(key)) seen.set(key, {a, b, masks: []});
+    seen.get(key).masks.push(m);
+  });
+  if (seen.size) {
+    html += `<h2>Decided by points for</h2>`;
+    seen.forEach(({a, b, masks}) => {
+      const gap = Math.abs(T[a].pf - T[b].pf).toFixed(1), lead = T[a].pf >= T[b].pf ? a : b;
+      const common = rem.map((g, i) => i).filter(i => masks.every(m => ((m >> i) & 1) === ((masks[0] >> i) & 1)));
+      const when = common.map(i => gameText(i, (masks[0] >> i) & 1)).join(", and ");
+      html += `<div class="note"><strong>${esc(T[a].name)} vs ${esc(T[b].name)}:</strong> if ${when}, they tie on record and head-to-head for the last spot, so points for decides it. ${esc(T[lead].name)} leads by ${gap} before ${multiWeek ? "the remaining weeks’" : "this week’s"} scoring.</div>`;
+    });
+  }
+  $("out").className = ""; $("out").innerHTML = html;
+}
+
+$("refresh").addEventListener("click", load);
+load();
+</script>
+</body>
+</html>

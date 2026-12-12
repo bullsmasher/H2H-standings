@@ -24,6 +24,10 @@
 body{margin:0;background:var(--chalk);color:var(--ink);font:16px/1.5 "Source Sans 3",system-ui,-apple-system,"Segoe UI",sans-serif}
 header{background:var(--turf);color:var(--turf-ink);padding:28px 20px 22px}
 .wrap{max-width:760px;margin:0 auto}
+nav{display:flex;gap:18px;margin-bottom:14px;font-weight:600;font-size:15px}
+nav a{color:var(--turf-ink);opacity:.75;text-decoration:none;padding-bottom:2px}
+nav a[aria-current]{opacity:1;border-bottom:2px solid var(--amber)}
+nav a:focus-visible{outline:2px solid var(--amber);outline-offset:3px}
 h1{font:700 clamp(2rem,6vw,3rem)/1 "Barlow Condensed","Arial Narrow",sans-serif;margin:0 0 6px;letter-spacing:.01em}
 .sub{margin:0;opacity:.85;font-size:15px}
 .bar{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:14px 20px;border-bottom:1px solid var(--line)}
@@ -51,6 +55,7 @@ tr.tied td{background:var(--tied)}
 </head>
 <body>
 <header><div class="wrap">
+  <nav aria-label="Site"><a href="./" aria-current="page">Standings</a><a href="scenarios.html">Playoff scenarios</a></nav>
   <h1 id="title">Standings</h1>
   <p class="sub" id="subtitle">Loading league data from Sleeper…</p>
 </div></header>
