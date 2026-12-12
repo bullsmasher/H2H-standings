@@ -52,6 +52,8 @@ main{padding:4px 20px 40px}
 .or{color:var(--ink-2);font-size:13px;list-style:none;margin-left:-20px}
 .note{background:var(--tied);border-radius:6px;padding:12px 14px;font-size:15px;margin-top:10px}
 .explain{margin-top:30px;color:var(--ink-2);font-size:14px;max-width:62ch}
+h2.section{margin-top:44px;padding-top:20px;border-top:3px solid var(--down)}
+.meter.dick i{background:var(--down)}
 .msg{padding:28px 0;color:var(--ink-2)}
 .msg.err{color:var(--down)}
 </style>
@@ -171,20 +173,24 @@ function analyze(T, played, rem, spots) {
     });
     const a = order[spots - 1], b = order[spots];
     const pfCut = b != null && w[a] === w[b] && h2hPct[a] === h2hPct[b] ? [a, b] : null;
+    const z = order[order.length - 1], y = order[order.length - 2];
+    const pfBottom = w[y] === w[z] && h2hPct[y] === h2hPct[z] ? [y, z] : null;
     const pfOrder = [...ids].sort((x, y) => w[y] - w[x] || T[y].pf - T[x].pf);
     res[mask] = {
       inSet: new Set(order.slice(0, spots)),
       seed: Object.fromEntries(order.map((id, i) => [id, i + 1])),
       pfIn: new Set(pfOrder.slice(0, spots)),
-      pfCut
+      pfCut,
+      last: z,
+      pfBottom
     };
   }
   return res;
 }
 
 // Minimal "gets in if" conditions: Quine–McCluskey over the games that matter to one team.
-function conditions(res, n, team) {
-  const total = 1 << n, f = m => res[m].inSet.has(team);
+function conditions(res, n, team, pred) {
+  const total = 1 << n, f = pred ? m => pred(res[m]) : m => res[m].inSet.has(team);
   const rel = [];
   for (let i = 0; i < n; i++) {
     for (let m = 0; m < total; m++) if (!((m >> i) & 1) && f(m) !== f(m | (1 << i))) { rel.push(i); break; }
@@ -301,6 +307,44 @@ function render(league, T, played, rem, spots, lastScored, lastReg) {
       html += `<div class="note"><strong>${esc(T[a].name)} vs ${esc(T[b].name)}:</strong> if ${when}, they tie on record and head-to-head for the last spot, so points for decides it. ${esc(T[lead].name)} leads by ${gap} before ${multiWeek ? "the remaining weeks’" : `week ${rem[0].week}`} scoring.</div>`;
     });
   }
+  // Last place
+  html += `<h2 class="section">Don’t Forget The Dick</h2><p class="meta">Last-place scenarios, using the same tiebreakers.</p>`;
+  const lastN = {};
+  res.forEach(r => lastN[r.last] = (lastN[r.last] || 0) + 1);
+  const bottom = new Map();
+  res.forEach((r, m) => {
+    if (!r.pfBottom) return;
+    const [hi, lo] = r.pfBottom, key = hi + "-" + lo;
+    if (!bottom.has(key)) bottom.set(key, {hi, lo, masks: []});
+    bottom.get(key).masks.push(m);
+  });
+  Object.keys(lastN).map(Number).sort((a, b) => lastN[b] - lastN[a]).forEach(id => {
+    const t = T[id], cnt = lastN[id], pct = Math.round(cnt / total * 100);
+    html += `<article class="team"><h3>${esc(t.name)} <span>${rec(t)}</span></h3>
+      <div class="meter dick" aria-hidden="true"><i style="width:${pct}%"></i></div>
+      <p class="meta">Last in ${cnt} of ${total} outcomes</p>`;
+    if (cnt === total) {
+      html += `<p class="lbl">${bottom.size ? "Locked into last unless a points tiebreaker below goes the other way." : "Clinched last place."}</p>`;
+    } else {
+      const {clauses} = conditions(res, n, id, r => r.last === id);
+      if (clauses && clauses.length <= 8) {
+        html += `<p class="lbl">Finishes last if:</p><ul>`;
+        clauses.forEach((c, i) => {
+          if (i) html += `<li class="or">or</li>`;
+          html += `<li>${c.map(([g, bit]) => gameText(g, bit)).join(", and ")}</li>`;
+        });
+        html += `</ul>`;
+      }
+    }
+    html += `</article>`;
+  });
+  bottom.forEach(({hi, lo, masks}) => {
+    const common = rem.map((g, i) => i).filter(i => masks.every(m => ((m >> i) & 1) === ((masks[0] >> i) & 1)));
+    const when = common.map(i => gameText(i, (masks[0] >> i) & 1)).join(", and ");
+    const gap = Math.abs(T[hi].pf - T[lo].pf).toFixed(1);
+    html += `<div class="note"><strong>${esc(T[lo].name)} vs ${esc(T[hi].name)}:</strong> if ${when}, they tie on record and head-to-head at the bottom, so points for decides last place. ${esc(T[lo].name)} trails by ${gap}, so it escapes only by outscoring ${esc(T[hi].name)} by more than that in week ${rem[0].week}.</div>`;
+  });
+
   $("out").className = ""; $("out").innerHTML = html;
 }
 
